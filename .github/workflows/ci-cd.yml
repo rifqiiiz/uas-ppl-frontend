@@ -1,0 +1,123 @@
+name: GiziTrack CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  laravel-sqa-testing:
+    name: Laravel SQA (Lint, Unit, Integration & API Test)
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: gizitrack_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=3
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, dom, fileinfo, mysql, pdo_mysql
+          coverage: xdebug
+
+      - name: Install Composer Dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Prepare Environment (.env & uploads/logo)
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+          mkdir -p public/uploads/logo
+          chmod -R 775 storage bootstrap/cache public/uploads/logo
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: gizitrack_test
+          DB_USERNAME: root
+          DB_PASSWORD: root
+
+      - name: Static Analysis & Code Style Check (PHPCS / Pint)
+        run: ./vendor/bin/pint --test || ./vendor/bin/phpcs --standard=PSR12 app/ routes/
+
+      - name: Run Database Migrations
+        run: php artisan migrate --force
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: gizitrack_test
+          DB_USERNAME: root
+          DB_PASSWORD: root
+
+      - name: Run Unit, Integration & Feature Tests (Pest / PHPUnit)
+        run: php artisan test --coverage
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: gizitrack_test
+          DB_USERNAME: root
+          DB_PASSWORD: root
+
+  # ==========================================================
+  # 2. PENGUJIAN WHITE-BOX & STRUKTUR DATA PYTHON
+  # ==========================================================
+  python-whitebox-testing:
+    name: White-Box Testing (whitebox.py & BST)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Pytest & Coverage
+        run: pip install pytest pytest-cov
+
+      - name: Run White-Box & BST Unit Tests
+        run: pytest --cov=. --cov-report=term-missing
+
+  # ==========================================================
+  # 3. CONTINUOUS DEPLOYMENT (Otomatis Deploy ke Server)
+  # ==========================================================
+  deploy-production:
+    name: Deploy GiziTrack to Production
+    needs: [ laravel-sqa-testing, python-whitebox-testing ]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          script: |
+            cd /var/www/gizitrack
+            git pull origin main
+            composer install --no-dev --optimize-autoloader
+            php artisan migrate --force
+            php artisan config:cache
+            php artisan route:cache
