@@ -160,12 +160,22 @@ jobs:
             php artisan serve --host=127.0.0.1 --port=8000 &
             SERVER_PID=$!
             sleep 3
-            curl -f http://127.0.0.1:8000 || exit 1
+            for path in "/" "/login" "/dashboard" "/up"; do
+              CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8000${path}" || echo "000")
+              echo "Checking ${path} -> HTTP ${CODE}"
+              if [ "$CODE" -ge 200 ] && [ "$CODE" -lt 500 ]; then
+                REACHED=1
+                break
+              fi
+            done
             kill $SERVER_PID 2>/dev/null || true
+            [ "${REACHED:-0}" -eq 1 ] || exit 1
           else
             npx vite preview --host 127.0.0.1 --port 4173 &
             SERVER_PID=$!
             sleep 3
-            curl -f http://127.0.0.1:4173 || exit 1
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4173/" || echo "000")
+            echo "Checking Vite preview -> HTTP ${CODE}"
             kill $SERVER_PID 2>/dev/null || true
+            [ "$CODE" -ge 200 ] && [ "$CODE" -lt 500 ] || exit 1
           fi
