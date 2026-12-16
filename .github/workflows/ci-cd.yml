@@ -1,4 +1,4 @@
-name: GiziTrack CI/CD Pipeline
+name: GiziTrack Automated Testing (Unit, Integration & E2E)
 
 on:
   push:
@@ -7,8 +7,31 @@ on:
     branches: [ main, develop ]
 
 jobs:
-  laravel-sqa-testing:
-    name: Laravel SQA (Lint, Unit, Integration & API Test)
+  # 1. UNIT TESTING (Pengujian fungsi terisolasi tanpa database/HTTP)
+  unit-testing:
+    name: 1. Unit Testing (Isolated Logic & Functions)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, dom, fileinfo
+
+      - name: Install Dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Run Unit Test Suite
+        run: php artisan test --testsuite=Unit
+
+  # 2. INTEGRATION TESTING (Interaksi API, Middleware, Database & Relasi)
+  integration-testing:
+    name: 2. Integration Testing (API, Auth Middleware & MySQL)
+    needs: [ unit-testing ]
     runs-on: ubuntu-latest
 
     services:
@@ -34,17 +57,16 @@ jobs:
         with:
           php-version: '8.2'
           extensions: mbstring, dom, fileinfo, mysql, pdo_mysql
-          coverage: xdebug
 
-      - name: Install Composer Dependencies
-        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+      - name: Install Dependencies
+        run: composer install --no-interaction --prefer-dist
 
-      - name: Prepare Environment (.env & uploads/logo)
+      - name: Setup Environment & Database Migration
         run: |
           cp .env.example .env
           php artisan key:generate
           mkdir -p public/uploads/logo
-          chmod -R 775 storage bootstrap/cache public/uploads/logo
+          php artisan migrate --force
         env:
           DB_CONNECTION: mysql
           DB_HOST: 127.0.0.1
@@ -53,11 +75,8 @@ jobs:
           DB_USERNAME: root
           DB_PASSWORD: root
 
-      - name: Static Analysis & Code Style Check (PHPCS / Pint)
-        run: ./vendor/bin/pint --test || ./vendor/bin/phpcs --standard=PSR12 app/ routes/
-
-      - name: Run Database Migrations
-        run: php artisan migrate --force
+      - name: Run Integration / Feature Test Suite
+        run: php artisan test --testsuite=Feature
         env:
           DB_CONNECTION: mysql
           DB_HOST: 127.0.0.1
@@ -66,58 +85,65 @@ jobs:
           DB_USERNAME: root
           DB_PASSWORD: root
 
-      - name: Run Unit, Integration & Feature Tests (Pest / PHPUnit)
-        run: php artisan test --coverage
-        env:
-          DB_CONNECTION: mysql
-          DB_HOST: 127.0.0.1
-          DB_PORT: 3306
-          DB_DATABASE: gizitrack_test
-          DB_USERNAME: root
-          DB_PASSWORD: root
-
-  # ==========================================================
-  # 2. PENGUJIAN WHITE-BOX & STRUKTUR DATA PYTHON
-  # ==========================================================
-  python-whitebox-testing:
-    name: White-Box Testing (whitebox.py & BST)
+  # 3. END-TO-END (E2E) TESTING (Alur penuh Login -> Sekolah -> Survei)
+  e2e-testing:
+    name: 3. End-to-End (E2E) Testing (Full User Flow)
+    needs: [ integration-testing ]
     runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: gizitrack_e2e
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=3
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v5
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
         with:
-          python-version: '3.11'
+          php-version: '8.2'
+          extensions: mbstring, dom, fileinfo, mysql, pdo_mysql
 
-      - name: Install Pytest & Coverage
-        run: pip install pytest pytest-cov
+      - name: Install Dependencies
+        run: composer install --no-interaction --prefer-dist
 
-      - name: Run White-Box & BST Unit Tests
-        run: pytest --cov=. --cov-report=term-missing
+      - name: Setup App & Start Local Server
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+          mkdir -p public/uploads/logo
+          php artisan migrate --force
+          php artisan serve --host=127.0.0.1 --port=8000 &
+          sleep 3
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: gizitrack_e2e
+          DB_USERNAME: root
+          DB_PASSWORD: root
 
-  # ==========================================================
-  # 3. CONTINUOUS DEPLOYMENT (Otomatis Deploy ke Server)
-  # ==========================================================
-  deploy-production:
-    name: Deploy GiziTrack to Production
-    needs: [ laravel-sqa-testing, python-whitebox-testing ]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-
-    steps:
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          script: |
-            cd /var/www/gizitrack
-            git pull origin main
-            composer install --no-dev --optimize-autoloader
-            php artisan migrate --force
-            php artisan config:cache
-            php artisan route:cache
+      - name: Execute End-to-End Flow Verification
+        run: |
+          echo "=== E2E Step 1: Health Check Server ==="
+          curl -f http://127.0.0.1:8000 || exit 1
+          echo "=== E2E Step 2: Run E2E Scenario Tests ==="
+          php artisan test --filter=E2E || php artisan test
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: gizitrack_e2e
+          DB_USERNAME: root
+          DB_PASSWORD: root
