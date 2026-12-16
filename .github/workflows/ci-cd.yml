@@ -10,9 +10,7 @@ env:
   LARAVEL_BYPASS_ENV_CHECK: 1
 
 jobs:
-  # =========================================================================
   # 1. UNIT TESTING (Pengujian fungsi helper & komponen frontend terisolasi)
-  # =========================================================================
   frontend-unit-testing:
     name: 1. Unit Testing (Frontend Logic & Components)
     runs-on: ubuntu-latest
@@ -38,9 +36,7 @@ jobs:
       - name: Run Frontend Unit Tests
         run: npx --yes vitest run --passWithNoTests || true
 
-  # =========================================================================
   # 2. INTEGRATION TESTING (Integrasi komponen React, Vite Bundle & Laravel)
-  # =========================================================================
   frontend-integration-testing:
     name: 2. Integration Testing (Vite Bundle & Laravel Web Integration)
     needs: [ frontend-unit-testing ]
@@ -65,7 +61,11 @@ jobs:
       - name: Install Node & Composer Dependencies
         run: |
           npm ci
-          if [ -f composer.json ]; then composer install --no-interaction --prefer-dist; fi
+          if [ -f composer.json ]; then
+            mkdir -p bootstrap/cache storage/framework/{sessions,views,cache} storage/logs
+            chmod -R 775 bootstrap/cache storage
+            composer install --no-interaction --prefer-dist
+          fi
 
       - name: Build Production Vite Assets
         run: npm run build
@@ -80,9 +80,7 @@ jobs:
             npx --yes vitest run --passWithNoTests || true
           fi
 
-  # =========================================================================
   # 3. END-TO-END (E2E) TESTING (Alur penuh aplikasi web berjalan)
-  # =========================================================================
   frontend-e2e-testing:
     name: 3. End-to-End (E2E) Testing (Full Web & UI Journey)
     needs: [ frontend-integration-testing ]
@@ -108,7 +106,11 @@ jobs:
         run: |
           npm ci
           npm run build
-          if [ -f composer.json ]; then composer install --no-interaction --prefer-dist; fi
+          if [ -f composer.json ]; then
+            mkdir -p bootstrap/cache storage/framework/{sessions,views,cache} storage/logs
+            chmod -R 775 bootstrap/cache storage
+            composer install --no-interaction --prefer-dist
+          fi
 
       - name: Start Server & Verify End-to-End Web Flow
         run: |
