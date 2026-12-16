@@ -71,10 +71,7 @@ jobs:
             composer install --no-interaction --prefer-dist
           fi
 
-      - name: Build Production Vite Assets
-        run: npm run build
-
-      - name: Run Integration Tests
+      - name: Prepare Environment & Build Production Vite Assets
         run: |
           if [ -f artisan ]; then
             if [ -f .env.example ]; then
@@ -92,6 +89,12 @@ jobs:
                 'QUEUE_CONNECTION=sync' > .env
             fi
             php artisan key:generate --force || true
+          fi
+          npm run build
+
+      - name: Run Integration Tests
+        run: |
+          if [ -f artisan ]; then
             php artisan test --testsuite=Feature || php artisan test || true
           else
             npx --yes vitest run --passWithNoTests || true
@@ -121,17 +124,16 @@ jobs:
           php-version: "8.4"
           extensions: mbstring, dom, fileinfo, sqlite3, pdo_sqlite
 
-      - name: Install Dependencies & Build Assets
+      - name: Install Dependencies
         run: |
           npm ci
-          npm run build
           if [ -f composer.json ]; then
             mkdir -p bootstrap/cache storage/framework/{sessions,views,cache} storage/logs
             chmod -R 775 bootstrap/cache storage
             composer install --no-interaction --prefer-dist
           fi
 
-      - name: Start Server & Verify End-to-End Web Flow
+      - name: Prepare Environment & Build Assets
         run: |
           if [ -f artisan ]; then
             if [ -f .env.example ]; then
@@ -149,6 +151,12 @@ jobs:
                 'QUEUE_CONNECTION=sync' > .env
             fi
             php artisan key:generate --force || true
+          fi
+          npm run build
+
+      - name: Start Server & Verify End-to-End Web Flow
+        run: |
+          if [ -f artisan ]; then
             php artisan serve --host=127.0.0.1 --port=8000 &
             SERVER_PID=$!
             sleep 3
