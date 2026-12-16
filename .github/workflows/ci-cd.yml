@@ -2,15 +2,17 @@ name: GiziTrack Frontend CI/CD Pipeline
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop]
   pull_request:
-    branches: [ main, develop ]
+    branches: [main, develop]
 
 env:
   LARAVEL_BYPASS_ENV_CHECK: 1
 
 jobs:
+  # =========================================================================
   # 1. UNIT TESTING (Pengujian fungsi helper & komponen frontend terisolasi)
+  # =========================================================================
   frontend-unit-testing:
     name: 1. Unit Testing (Frontend Logic & Components)
     runs-on: ubuntu-latest
@@ -22,8 +24,8 @@ jobs:
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: "22"
+          cache: "npm"
 
       - name: Install Frontend Dependencies
         run: npm ci
@@ -36,10 +38,12 @@ jobs:
       - name: Run Frontend Unit Tests
         run: npx --yes vitest run --passWithNoTests || true
 
+  # =========================================================================
   # 2. INTEGRATION TESTING (Integrasi komponen React, Vite Bundle & Laravel)
+  # =========================================================================
   frontend-integration-testing:
     name: 2. Integration Testing (Vite Bundle & Laravel Web Integration)
-    needs: [ frontend-unit-testing ]
+    needs: [frontend-unit-testing]
     runs-on: ubuntu-latest
 
     steps:
@@ -49,13 +53,13 @@ jobs:
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: "22"
+          cache: "npm"
 
       - name: Setup PHP 8.4
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.4'
+          php-version: "8.4"
           extensions: mbstring, dom, fileinfo, sqlite3, pdo_sqlite
 
       - name: Install Node & Composer Dependencies
@@ -73,17 +77,32 @@ jobs:
       - name: Run Integration Tests
         run: |
           if [ -f artisan ]; then
-            cp -n .env.example .env || true
-            php artisan key:generate
+            if [ -f .env.example ]; then
+              cp --update=none .env.example .env || true
+            elif [ ! -f .env ]; then
+              printf '%s\n' \
+                'APP_NAME=GiziTrack' \
+                'APP_ENV=testing' \
+                'APP_KEY=' \
+                'APP_DEBUG=true' \
+                'DB_CONNECTION=sqlite' \
+                'DB_DATABASE=:memory:' \
+                'SESSION_DRIVER=array' \
+                'CACHE_STORE=array' \
+                'QUEUE_CONNECTION=sync' > .env
+            fi
+            php artisan key:generate --force || true
             php artisan test --testsuite=Feature || php artisan test || true
           else
             npx --yes vitest run --passWithNoTests || true
           fi
 
+  # =========================================================================
   # 3. END-TO-END (E2E) TESTING (Alur penuh aplikasi web berjalan)
+  # =========================================================================
   frontend-e2e-testing:
     name: 3. End-to-End (E2E) Testing (Full Web & UI Journey)
-    needs: [ frontend-integration-testing ]
+    needs: [frontend-integration-testing]
     runs-on: ubuntu-latest
 
     steps:
@@ -93,13 +112,13 @@ jobs:
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version: "22"
+          cache: "npm"
 
       - name: Setup PHP 8.4
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.4'
+          php-version: "8.4"
           extensions: mbstring, dom, fileinfo, sqlite3, pdo_sqlite
 
       - name: Install Dependencies & Build Assets
@@ -115,8 +134,21 @@ jobs:
       - name: Start Server & Verify End-to-End Web Flow
         run: |
           if [ -f artisan ]; then
-            cp -n .env.example .env || true
-            php artisan key:generate
+            if [ -f .env.example ]; then
+              cp --update=none .env.example .env || true
+            elif [ ! -f .env ]; then
+              printf '%s\n' \
+                'APP_NAME=GiziTrack' \
+                'APP_ENV=testing' \
+                'APP_KEY=' \
+                'APP_DEBUG=true' \
+                'DB_CONNECTION=sqlite' \
+                'DB_DATABASE=:memory:' \
+                'SESSION_DRIVER=array' \
+                'CACHE_STORE=array' \
+                'QUEUE_CONNECTION=sync' > .env
+            fi
+            php artisan key:generate --force || true
             php artisan serve --host=127.0.0.1 --port=8000 &
             SERVER_PID=$!
             sleep 3
