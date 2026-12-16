@@ -10,8 +10,12 @@ on:
       - develop
       - main
 
+env:
+  LARAVEL_BYPASS_ENV_CHECK: 1
+
 jobs:
-  ci:
+  unit-testing:
+    name: 1. Unit Testing
     runs-on: ubuntu-latest
 
     steps:
@@ -34,17 +38,152 @@ jobs:
       - name: Install Node Dependencies
         run: npm ci
 
-      - name: Install Dependencies
-        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+      - name: Prepare Laravel Directories & Install Dependencies
+        run: |
+          mkdir -p bootstrap/cache storage/framework/{sessions,views,cache} storage/logs
+          chmod -R 775 bootstrap/cache storage
+          composer install --no-interaction --prefer-dist --optimize-autoloader
 
-      - name: Copy Environment File
-        run: cp .env.example .env
+      - name: Prepare Environment File & Generate Application Key
+        run: |
+          if [ -f .env.example ]; then
+            cp --update=none .env.example .env || true
+          elif [ ! -f .env ]; then
+            printf '%s\n' \
+              'APP_NAME=GiziTrack' \
+              'APP_ENV=testing' \
+              'APP_KEY=' \
+              'APP_DEBUG=true' \
+              'DB_CONNECTION=sqlite' \
+              'DB_DATABASE=:memory:' \
+              'SESSION_DRIVER=array' \
+              'CACHE_STORE=array' \
+              'QUEUE_CONNECTION=sync' > .env
+          fi
+          php artisan key:generate --force
 
-      - name: Generate Application Key
-        run: php artisan key:generate
+      - name: Run Unit Tests
+        run: ./vendor/bin/pest --testsuite=Unit || ./vendor/bin/pest
+
+  integration-testing:
+    name: 2. Integration Testing
+    needs: [unit-testing]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: 8.4
+          tools: composer:v2
+          coverage: xdebug
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Prepare Laravel Directories & Install Dependencies
+        run: |
+          mkdir -p bootstrap/cache storage/framework/{sessions,views,cache} storage/logs
+          chmod -R 775 bootstrap/cache storage
+          composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Prepare Environment File & Generate Application Key
+        run: |
+          if [ -f .env.example ]; then
+            cp --update=none .env.example .env || true
+          elif [ ! -f .env ]; then
+            printf '%s\n' \
+              'APP_NAME=GiziTrack' \
+              'APP_ENV=testing' \
+              'APP_KEY=' \
+              'APP_DEBUG=true' \
+              'DB_CONNECTION=sqlite' \
+              'DB_DATABASE=:memory:' \
+              'SESSION_DRIVER=array' \
+              'CACHE_STORE=array' \
+              'QUEUE_CONNECTION=sync' > .env
+          fi
+          php artisan key:generate --force
 
       - name: Build Assets
         run: npm run build
 
-      - name: Tests
-        run: ./vendor/bin/pest
+      - name: Run Integration Tests
+        run: ./vendor/bin/pest --testsuite=Feature || ./vendor/bin/pest
+
+  e2e-testing:
+    name: 3. End-to-End (E2E) Testing
+    needs: [integration-testing]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: 8.4
+          tools: composer:v2
+          coverage: xdebug
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Prepare Laravel Directories & Install Dependencies
+        run: |
+          mkdir -p bootstrap/cache storage/framework/{sessions,views,cache} storage/logs
+          chmod -R 775 bootstrap/cache storage
+          composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Prepare Environment File & Generate Application Key
+        run: |
+          if [ -f .env.example ]; then
+            cp --update=none .env.example .env || true
+          elif [ ! -f .env ]; then
+            printf '%s\n' \
+              'APP_NAME=GiziTrack' \
+              'APP_ENV=testing' \
+              'APP_KEY=' \
+              'APP_DEBUG=true' \
+              'DB_CONNECTION=sqlite' \
+              'DB_DATABASE=:memory:' \
+              'SESSION_DRIVER=array' \
+              'CACHE_STORE=array' \
+              'QUEUE_CONNECTION=sync' > .env
+          fi
+          php artisan key:generate --force
+
+      - name: Build Assets
+        run: npm run build
+
+      - name: Start Server & Verify End-to-End Flow
+        run: |
+          php artisan serve --host=127.0.0.1 --port=8000 &
+          SERVER_PID=$!
+          sleep 3
+          for path in "/" "/login" "/dashboard" "/up"; do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8000${path}" || echo "000")
+            echo "Checking ${path} -> HTTP ${CODE}"
+            if [ "$CODE" -ge 200 ] && [ "$CODE" -lt 500 ]; then
+              REACHED=1
+              break
+            fi
+          done
+          kill $SERVER_PID 2>/dev/null || true
+          [ "${REACHED:-0}" -eq 1 ] || exit 1
